@@ -2,6 +2,7 @@
 
 using EfMigrationDiff.Models;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace EfMigrationDiff.Services;
 
@@ -9,15 +10,33 @@ namespace EfMigrationDiff.Services;
 /// Compares two sets of schema changes and produces a structured diff describing
 /// additions, removals, and modifications between them.
 /// </summary>
-public class SchemaDiffer
+public partial class SchemaDiffer
 {
     private readonly ILogger<SchemaDiffer> _logger;
 
-    public SchemaDiffer(ILogger<SchemaDiffer> logger)
+    /// <param name="logger">Optional logger; defaults to <see cref="NullLogger{T}"/> when omitted.</param>
+    public SchemaDiffer(ILogger<SchemaDiffer>? logger = null)
     {
-        ArgumentNullException.ThrowIfNull(logger);
-        _logger = logger;
+        _logger = logger ?? NullLogger<SchemaDiffer>.Instance;
     }
+
+    [LoggerMessage(EventId = 1, Level = LogLevel.Information,
+        Message = "Diffing {SourceCount} source vs {TargetCount} target changes")]
+    private static partial void LogDiffStarted(ILogger logger, int sourceCount, int targetCount);
+
+    [LoggerMessage(EventId = 2, Level = LogLevel.Debug,
+        Message = "Compared table {TableName}: {SourceOnly} source-only, {TargetOnly} target-only, " +
+                  "{SharedCount} shared")]
+    private static partial void LogTableCompared(ILogger logger, string tableName, int sourceOnly, int targetOnly,
+        int sharedCount);
+
+    [LoggerMessage(EventId = 3, Level = LogLevel.Information,
+        Message = "Diffed {TableCount} tables: {ChangedTableCount} with differences")]
+    private static partial void LogDiffCompleted(ILogger logger, int tableCount, int changedTableCount);
+
+    [LoggerMessage(EventId = 4, Level = LogLevel.Information,
+        Message = "Found {ConflictCount} conflicting change pairs")]
+    private static partial void LogConflictsFound(ILogger logger, int conflictCount);
 
     /// <summary>
     /// Computes the difference between source and target schema changes,
@@ -33,22 +52,32 @@ public class SchemaDiffer
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(target);
 
-        _logger.LogInformation("Diffing {SourceCount} source vs {TargetCount} target changes",
-            source.Count, target.Count);
+        LogDiffStarted(_logger, source.Count, target.Count);
 
         var sourceByTable = source.GroupBy(c => c.TableName).ToDictionary(g => g.Key, g => g.ToList());
         var targetByTable = target.GroupBy(c => c.TableName).ToDictionary(g => g.Key, g => g.ToList());
         var allTables = sourceByTable.Keys.Union(targetByTable.Keys).Distinct();
 
         var result = new Dictionary<string, TableDiffSummary>();
+        var changedTableCount = 0;
 
         foreach (var table in allTables)
         {
             sourceByTable.TryGetValue(table, out var srcChanges);
             targetByTable.TryGetValue(table, out var tgtChanges);
-            result[table] = ComputeTableDiff(table, srcChanges, tgtChanges);
+            var summary = ComputeTableDiff(table, srcChanges, tgtChanges);
+            result[table] = summary;
+
+            LogTableCompared(_logger, table, summary.SourceOnly.Count, summary.TargetOnly.Count,
+                summary.SharedCount);
+
+            if (summary.SourceOnly.Count > 0 || summary.TargetOnly.Count > 0)
+            {
+                changedTableCount++;
+            }
         }
 
+        LogDiffCompleted(_logger, result.Count, changedTableCount);
         return result;
     }
 
@@ -115,7 +144,7 @@ public class SchemaDiffer
             }
         }
 
-        _logger.LogInformation("Found {ConflictCount} conflicting change pairs", conflicts.Count);
+        LogConflictsFound(_logger, conflicts.Count);
         return conflicts;
     }
 
