@@ -42,6 +42,9 @@ public class MigrationImpactAnalyzer
     private const int FirstLineNumber = 1;
     private const int LineNotFound = 0;
 
+    // Accept CRLF, LF and CR endings so line numbers do not depend on the platform or file encoding
+    private static readonly string[] LineTerminators = { "\r\n", "\n", "\r" };
+
     /// <summary>
     /// Returns a string representation of this analyzer.
     /// </summary>
@@ -74,6 +77,7 @@ public class MigrationImpactAnalyzer
     private void AnalyzeSchemaChanges(Migration migration, MigrationImpactReport report)
     {
         var content = migration.Content ?? string.Empty;
+        var lines = content.Split(LineTerminators, StringSplitOptions.None);
 
         // Check for column drops (potential data loss)
         if (content.Contains(DropColumnMarker, StringComparison.OrdinalIgnoreCase))
@@ -82,7 +86,7 @@ public class MigrationImpactAnalyzer
             {
                 Severity = IssueSeverity.Critical,
                 Message = DropColumnMessage,
-                LineNumber = FindLineWithContent(content, DropColumnMarker)
+                LineNumber = FindLineWithContent(lines, DropColumnMarker)
             });
         }
 
@@ -93,7 +97,7 @@ public class MigrationImpactAnalyzer
             {
                 Severity = IssueSeverity.Critical,
                 Message = DropTableMessage,
-                LineNumber = FindLineWithContent(content, DropTableMarker)
+                LineNumber = FindLineWithContent(lines, DropTableMarker)
             });
         }
 
@@ -104,7 +108,7 @@ public class MigrationImpactAnalyzer
             {
                 Severity = IssueSeverity.Warning,
                 Message = CreateIndexMessage,
-                LineNumber = FindLineWithContent(content, CreateIndexMarker)
+                LineNumber = FindLineWithContent(lines, CreateIndexMarker)
             });
         }
 
@@ -115,7 +119,7 @@ public class MigrationImpactAnalyzer
             {
                 Severity = IssueSeverity.Info,
                 Message = IsNullableMessage,
-                LineNumber = FindLineWithContent(content, IsNullableMarker)
+                LineNumber = FindLineWithContent(lines, IsNullableMarker)
             });
         }
     }
@@ -157,11 +161,10 @@ public class MigrationImpactAnalyzer
     }
 
     /// <summary>
-    /// Finds the line number containing specific text.
+    /// Finds the 1-based number of the first line containing the search text, or 0 if none does.
     /// </summary>
-    private int FindLineWithContent(string content, string searchText)
+    private int FindLineWithContent(string[] lines, string searchText)
     {
-        var lines = content.Split(new[] { Environment.NewLine }, StringSplitOptions.None);
         for (int i = 0; i < lines.Length; i++)
         {
             if (lines[i].Contains(searchText, StringComparison.OrdinalIgnoreCase))
