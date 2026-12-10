@@ -285,19 +285,13 @@ public class MigrationParserService
         var upMethodContent = ExtractMethodBody(migration.Content, UpMethodSignatureRegex, out var upParam);
         if (upMethodContent is not null)
         {
-            foreach (Match opMatch in Regex.Matches(upMethodContent, $@"{Regex.Escape(upParam!)}\.\w+\s*\([^)]*\)"))
-            {
-                operations.Add(opMatch.Value);
-            }
+            operations.AddRange(ExtractMigrationBuilderOperations(upMethodContent, upParam!));
         }
 
         var downMethodContent = ExtractMethodBody(migration.Content, DownMethodSignatureRegex, out var downParam);
         if (downMethodContent is not null)
         {
-            foreach (Match opMatch in Regex.Matches(downMethodContent, $@"{Regex.Escape(downParam!)}\.\w+\s*\([^)]*\)"))
-            {
-                operations.Add(opMatch.Value);
-            }
+            operations.AddRange(ExtractMigrationBuilderOperations(downMethodContent, downParam!));
         }
 
         return operations;
@@ -457,6 +451,178 @@ public class MigrationParserService
 
         return content.Length - 1;
     }
+
+    /// <summary>
+    /// Returns the index of the last character of a comment or literal starting at <paramref name="index"/>,
+    /// or -1 when the character does not start one.
+    /// </summary>
+    private static int SkipNonCodeToken(string content, int index)
+    {
+        if (content[index] == '/' && index + 1 < content.Length)
+        {
+            if (content[index + 1] == '/')
+            {
+                return SkipLineComment(content, index + 2);
+            }
+
+            if (content[index + 1] == '*')
+            {
+                return SkipBlockComment(content, index + 2);
+            }
+        }
+
+        if (content[index] == '\'')
+        {
+            return SkipCharacterLiteral(content, index + 1);
+        }
+
+        if (content[index] == '"')
+        {
+            return SkipStringLiteral(content, index);
+        }
+
+        return -1;
+    }
+
+    /// <summary>
+    /// Finds every <c>{parameterName}.Name(...)</c> or <c>{parameterName}.Name&lt;...&gt;(...)</c> call in a method body.
+    /// Each returned string spans from the parameter name to the matching closing parenthesis.
+    /// </summary>
+    private static List<string> ExtractMigrationBuilderOperations(string methodBody, string parameterName)
+    {
+        var operations = new List<string>();
+        var prefix = parameterName + ".";
+
+        for (var index = 0; index < methodBody.Length; index++)
+        {
+            var skipTo = SkipNonCodeToken(methodBody, index);
+            if (skipTo >= 0)
+            {
+                index = skipTo;
+                continue;
+            }
+
+            if (index > 0 && (IsIdentifierChar(methodBody[index - 1]) || methodBody[index - 1] == '.'))
+            {
+                continue;
+            }
+
+            if (!methodBody.AsSpan(index).StartsWith(prefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var closeIndex = FindOperationEnd(methodBody, index + prefix.Length);
+            if (closeIndex < 0)
+            {
+                continue;
+            }
+
+            operations.Add(methodBody[index..(closeIndex + 1)]);
+            index = closeIndex;
+        }
+
+        return operations;
+    }
+
+    /// <summary>
+    /// Given the index just after <c>parameter.</c>, returns the index of the ')' closing the call, or -1 if
+    /// the text there is not a call.
+    /// </summary>
+    private static int FindOperationEnd(string content, int nameIndex)
+    {
+        var index = nameIndex;
+        while (index < content.Length && IsIdentifierChar(content[index]))
+        {
+            index++;
+        }
+
+        if (index == nameIndex)
+        {
+            return -1;
+        }
+
+        index = SkipWhitespace(content, index);
+        if (index < content.Length && content[index] == '<')
+        {
+            var typeArgumentsEnd = SkipTypeArguments(content, index);
+            if (typeArgumentsEnd < 0)
+            {
+                return -1;
+            }
+
+            index = SkipWhitespace(content, typeArgumentsEnd + 1);
+        }
+
+        if (index >= content.Length || content[index] != '(')
+        {
+            return -1;
+        }
+
+        return FindClosingParenthesis(content, index);
+    }
+
+    /// <summary>
+    /// Returns the index of the '>' matching the '&lt;' at <paramref name="openIndex"/>, or -1 if unbalanced.
+    /// </summary>
+    private static int SkipTypeArguments(string content, int openIndex)
+    {
+        var depth = 0;
+        for (var index = openIndex; index < content.Length; index++)
+        {
+            if (content[index] == '<')
+            {
+                depth++;
+            }
+            else if (content[index] == '>' && --depth == 0)
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>
+    /// Returns the index of the ')' matching the '(' at <paramref name="openIndex"/>, ignoring parentheses inside
+    /// comments and literals. Returns -1 if unbalanced.
+    /// </summary>
+    private static int FindClosingParenthesis(string content, int openIndex)
+    {
+        var depth = 0;
+        for (var index = openIndex; index < content.Length; index++)
+        {
+            var skipTo = SkipNonCodeToken(content, index);
+            if (skipTo >= 0)
+            {
+                index = skipTo;
+                continue;
+            }
+
+            if (content[index] == '(')
+            {
+                depth++;
+            }
+            else if (content[index] == ')' && --depth == 0)
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+
+    private static int SkipWhitespace(string content, int index)
+    {
+        while (index < content.Length && char.IsWhiteSpace(content[index]))
+        {
+            index++;
+        }
+
+        return index;
+    }
+
+    private static bool IsIdentifierChar(char c) => char.IsLetterOrDigit(c) || c == '_';
 
     /// <summary>
     /// Gets the sequence number for a migration based on timestamp.
