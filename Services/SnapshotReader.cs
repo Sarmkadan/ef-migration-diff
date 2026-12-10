@@ -68,19 +68,27 @@ public partial class SnapshotReader : IDisposable
         var entityMatches = EntityDefinitionRegex().Matches(content);
         foreach (Match match in entityMatches)
         {
-            metadata.EntityTypes.Add(match.Groups[1].Value);
+            // Generic form captures the type name; string form captures the full name.
+            metadata.EntityTypes.Add(match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value);
         }
 
         var tableNames = new List<string>();
+        var tableSchemas = new List<string?>();
         var tableMatches = TableNameRegex().Matches(content);
         foreach (Match match in tableMatches)
         {
             tableNames.Add(match.Groups[1].Value);
+            tableSchemas.Add(match.Groups[2].Success ? match.Groups[2].Value : null);
         }
 
-        // Store table names in Properties for downstream consumers
+        // Store table names in Properties for downstream consumers.
+        // Schema:{i} is only written when the table has an explicit schema and shares the index of Table:{i}.
         for (var i = 0; i < tableNames.Count; i++)
+        {
             metadata.Properties[$"Table:{i}"] = tableNames[i];
+            if (tableSchemas[i] is { } schema)
+                metadata.Properties[$"Schema:{i}"] = schema;
+        }
 
         _logger.LogInformation("Parsed snapshot: context={Context}, {EntityCount} entities, {TableCount} tables",
             metadata.ContextName, metadata.EntityTypes.Count, tableNames.Count);
@@ -129,10 +137,12 @@ public partial class SnapshotReader : IDisposable
     [GeneratedRegex(@"class\s+(\w+)ModelSnapshot\s*:", RegexOptions.Compiled)]
     private static partial Regex DbContextNameRegex();
 
-    [GeneratedRegex(@"modelBuilder\.Entity<(\w+)>", RegexOptions.Compiled)]
+    // Group 1: generic form Entity<T>. Group 2: string form Entity("Full.Name", ...).
+    [GeneratedRegex(@"modelBuilder\.Entity(?:<(\w+)>|\(""([^""]+)"")", RegexOptions.Compiled)]
     private static partial Regex EntityDefinitionRegex();
 
-    [GeneratedRegex(@"\.ToTable\(""(\w+)""\)", RegexOptions.Compiled)]
+    // Group 1: table name. Group 2: schema, present for ToTable("name", "schema"); absent for ToTable("name", (string)null).
+    [GeneratedRegex(@"\.ToTable\(""(\w+)""(?:,\s*(?:""(\w+)""|\(string\)\s*null))?\)", RegexOptions.Compiled)]
     private static partial Regex TableNameRegex();
 
     public void Dispose()
