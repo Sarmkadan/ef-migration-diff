@@ -1,5 +1,6 @@
 #nullable enable
 
+using EfMigrationDiff.Interfaces;
 using EfMigrationDiff.Models;
 using Microsoft.Extensions.Logging;
 
@@ -13,7 +14,7 @@ namespace EfMigrationDiff.Services;
 /// - Breaking: Changes that break backward compatibility (e.g., dropped columns/tables, narrowed types)
 /// - Safe: Changes that maintain backward compatibility
 /// </remarks>
-public class BreakingChangeDetector
+public class BreakingChangeDetector : IChangeDetector<BreakingChangeClassification>
 {
     private readonly ILogger<BreakingChangeDetector> _logger;
 
@@ -44,6 +45,19 @@ public class BreakingChangeDetector
         }
 
         return classifications;
+    }
+
+    /// <summary>
+    /// Classifies every source and target change of the context as Breaking, Warning or Safe.
+    /// Equivalent to <see cref="ClassifyChanges"/> over <see cref="ChangeDetectionContext.AllChanges"/>.
+    /// </summary>
+    /// <param name="context">The changes to classify. Cannot be null.</param>
+    /// <returns>One classification per change, source changes first; empty when there are no changes.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="context"/> is null.</exception>
+    public IReadOnlyList<BreakingChangeClassification> Detect(ChangeDetectionContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return ClassifyChanges(context.AllChanges);
     }
 
     /// <summary>

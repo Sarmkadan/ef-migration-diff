@@ -1,4 +1,5 @@
 #nullable enable
+using EfMigrationDiff.Interfaces;
 using EfMigrationDiff.Models;
 using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
@@ -8,7 +9,7 @@ namespace EfMigrationDiff.Services;
 /// <summary>
 /// Service for detecting conflicts between migration schema changes.
 /// </summary>
-public class ConflictDetectionService
+public class ConflictDetectionService : IChangeDetector<ConflictInfo>
 {
     private const int MaxTableNameLength = 128;
     private const int MaxColumnNameLength = 128;
@@ -17,6 +18,19 @@ public class ConflictDetectionService
     public ConflictDetectionService(ILogger<ConflictDetectionService> logger)
     {
         _logger = logger;
+    }
+
+    /// <summary>
+    /// Detects conflicts between the source and target changes of a context. Equivalent to
+    /// <see cref="DetectConflicts(List{SchemaChange}, List{SchemaChange})"/> on the context's lists.
+    /// </summary>
+    /// <param name="context">The source and target changes to analyze. Cannot be null.</param>
+    /// <returns>The detected conflicts; empty when none are found.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="context"/> is null.</exception>
+    public IReadOnlyList<ConflictInfo> Detect(ChangeDetectionContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return DetectConflicts(context.SourceChanges.ToList(), context.TargetChanges.ToList());
     }
 
     /// <summary>
