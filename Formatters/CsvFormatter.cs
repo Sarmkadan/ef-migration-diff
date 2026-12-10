@@ -1,4 +1,5 @@
 #nullable enable
+using System.Globalization;
 using System.Reflection;
 using EfMigrationDiff.Extensions;
 
@@ -19,6 +20,8 @@ public class CsvFormatter
     private const string FalseValue = "false";
     private const string ErrorValue = "[Error]";
     private const string DateTimeFormat = "O";
+    private const string FormulaPrefix = "'";
+    private const string FormulaTriggers = "=+-@\t\r";
 
     private readonly string _delimiter;
     private readonly string _lineSeparator;
@@ -100,11 +103,16 @@ public class CsvFormatter
 
     /// <summary>
     /// Escapes a CSV value by wrapping in quotes if necessary and doubling internal quotes.
+    /// Values starting with a formula trigger (<c>=</c>, <c>+</c>, <c>-</c>, <c>@</c>, tab, CR) are prefixed with
+    /// a single quote so spreadsheet applications treat them as text (CSV injection guard).
     /// </summary>
     private string EscapeCsvValue(string? value)
     {
         if (string.IsNullOrEmpty(value))
             return string.Empty;
+
+        if (FormulaTriggers.Contains(value[0]))
+            value = FormulaPrefix + value;
 
         // If value contains delimiter, quotes, or line breaks, wrap in quotes and escape quotes
         if (value.Contains(_delimiter) || value.Contains(Quote) || value.Contains('\n') || value.Contains('\r'))
@@ -126,21 +134,30 @@ public class CsvFormatter
             if (value is null)
                 return string.Empty;
 
-            // Format special types
-            if (value is DateTime dt)
-                return dt.ToString(DateTimeFormat);
-
             if (value is bool b)
                 return b ? TrueValue : FalseValue;
 
             if (value is IEnumerable<object> enumerable && !(value is string))
-                return string.Join(CollectionSeparator, enumerable);
+                return string.Join(CollectionSeparator, enumerable.Select(FormatScalar));
 
-            return value.ToString() ?? string.Empty;
+            return FormatScalar(value);
         }
         catch
         {
             return ErrorValue;
         }
     }
+
+    /// <summary>
+    /// Formats a non-null scalar with <see cref="CultureInfo.InvariantCulture"/>, so output does not depend on the
+    /// current culture's decimal separator, digits or date layout. Null yields an empty string.
+    /// </summary>
+    private static string FormatScalar(object? value) => value switch
+    {
+        null => string.Empty,
+        DateTime dt => dt.ToString(DateTimeFormat, CultureInfo.InvariantCulture),
+        DateTimeOffset dto => dto.ToString(DateTimeFormat, CultureInfo.InvariantCulture),
+        IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture) ?? string.Empty,
+        _ => value.ToString() ?? string.Empty,
+    };
 }
