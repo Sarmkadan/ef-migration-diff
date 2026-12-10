@@ -80,11 +80,11 @@ public class SqlGenerator : IDisposable
 
         return change.ChangeType switch
         {
-            SqlChangeType.CreateTable => $"CREATE TABLE [{change.TableName}] (\n    {change.Sql}\n);",
-            SqlChangeType.DropTable => $"DROP TABLE [{change.TableName}];",
-            SqlChangeType.AddColumn => $"ALTER TABLE [{change.TableName}] ADD [{change.ColumnName}] {change.NewValue ?? "NVARCHAR(MAX)"}{(change.DefaultValue is not null ? $" DEFAULT {change.DefaultValue}" : "")};",
-            SqlChangeType.DropColumn => $"ALTER TABLE [{change.TableName}] DROP COLUMN [{change.ColumnName}];",
-            SqlChangeType.ModifyColumn => $"ALTER TABLE [{change.TableName}] ALTER COLUMN [{change.ColumnName}] {change.NewValue};",
+            SqlChangeType.CreateTable => $"CREATE TABLE {QuoteIdentifier(change.TableName)} (\n    {change.Sql}\n);",
+            SqlChangeType.DropTable => $"DROP TABLE {QuoteIdentifier(change.TableName)};",
+            SqlChangeType.AddColumn => $"ALTER TABLE {QuoteIdentifier(change.TableName)} ADD {QuoteIdentifier(change.ColumnName)} {change.NewValue ?? "NVARCHAR(MAX)"}{(change.DefaultValue is not null ? $" DEFAULT {change.DefaultValue}" : "")};",
+            SqlChangeType.DropColumn => $"ALTER TABLE {QuoteIdentifier(change.TableName)} DROP COLUMN {QuoteIdentifier(change.ColumnName)};",
+            SqlChangeType.ModifyColumn => $"ALTER TABLE {QuoteIdentifier(change.TableName)} ALTER COLUMN {QuoteIdentifier(change.ColumnName)} {change.NewValue};",
             SqlChangeType.CreateIndex => $"CREATE INDEX {change.Sql};",
             SqlChangeType.DropIndex => $"DROP INDEX {change.Sql};",
             SqlChangeType.Rename => $"EXEC sp_rename '{change.OldValue}', '{change.NewValue}';",
@@ -129,6 +129,12 @@ public class SqlGenerator : IDisposable
 
         return errors;
     }
+
+    /// <summary>
+    /// Wraps a SQL Server identifier in brackets, doubling any ']' so it cannot close the delimiter early.
+    /// </summary>
+    private static string QuoteIdentifier(string identifier) =>
+        $"[{identifier.Replace("]", "]]", StringComparison.Ordinal)}]";
 
     private static SchemaChange InvertChange(SchemaChange original)
     {
