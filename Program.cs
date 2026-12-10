@@ -419,7 +419,7 @@ internal class MigrationDiffApplication : IAsyncDisposable
         Console.WriteLine($"Source Branch: {sourceBranch}");
         Console.WriteLine($"Target Branch: {targetBranch}");
 
-        var gitRepo = new GitRepository(_appSettings.RepositoryPath);
+        using var gitRepo = new GitRepository(_appSettings.RepositoryPath);
         if (!gitRepo.Initialize())
             throw new GitRepositoryException("Failed to initialize git repository", _appSettings.RepositoryPath);
 
@@ -454,8 +454,6 @@ internal class MigrationDiffApplication : IAsyncDisposable
             Console.WriteLine($"\n⚠️  {result.UnresolvedConflicts.Count} conflict(s) require manual review");
             Console.ResetColor();
         }
-
-        gitRepo.Dispose();
 
         if (result.HasBlockingConflicts)
             Environment.Exit(1);

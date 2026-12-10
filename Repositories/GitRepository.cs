@@ -8,10 +8,11 @@ namespace EfMigrationDiff.Repositories;
 /// <summary>
 /// Repository for accessing git operations and branch information.
 /// </summary>
-public class GitRepository
+public class GitRepository : IDisposable
 {
     private readonly string _repositoryPath;
     private Repository? _repository;
+    private bool _disposed;
 
     public GitRepository(string repositoryPath)
     {
@@ -39,10 +40,14 @@ public class GitRepository
     }
 
     /// <summary>
-    /// Disposes the git repository connection.
+    /// Releases the native LibGit2Sharp handle. Safe to call more than once; later calls do nothing.
     /// </summary>
     public void Dispose()
     {
+        if (_disposed)
+            return;
+
+        _disposed = true;
         _repository?.Dispose();
     }
 
@@ -72,9 +77,9 @@ public class GitRepository
                 }
             }
         }
-        catch
+        catch (NotFoundException)
         {
-            // Handle git errors gracefully
+            return [];
         }
 
         return branches;
@@ -103,9 +108,9 @@ public class GitRepository
                 };
             }
         }
-        catch
+        catch (NotFoundException)
         {
-            // Handle git errors gracefully
+            return null;
         }
 
         return null;
@@ -167,9 +172,9 @@ public class GitRepository
                 commits.AddRange(range.Select(c => c.Sha));
             }
         }
-        catch
+        catch (NotFoundException)
         {
-            // Handle git errors gracefully
+            return [];
         }
 
         return commits;
@@ -208,9 +213,9 @@ public class GitRepository
                 }
             }
         }
-        catch
+        catch (NotFoundException)
         {
-            // Handle git errors gracefully
+            return [];
         }
 
         return changedFiles;
@@ -235,7 +240,7 @@ public class GitRepository
             var blob = commit.Tree[filePath]?.Target as Blob;
             return blob?.GetContentText(Encoding.UTF8);
         }
-        catch
+        catch (NotFoundException)
         {
             return null;
         }
@@ -268,7 +273,7 @@ public class GitRepository
                 .Select(entry => entry.Path)
                 .ToList();
         }
-        catch
+        catch (NotFoundException)
         {
             return [];
         }
@@ -282,14 +287,7 @@ public class GitRepository
         if (_repository is null)
             return false;
 
-        try
-        {
-            return _repository.RetrieveStatus().IsDirty == false;
-        }
-        catch
-        {
-            return false;
-        }
+        return _repository.RetrieveStatus().IsDirty == false;
     }
 
     /// <summary>

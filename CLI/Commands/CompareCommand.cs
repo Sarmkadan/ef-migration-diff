@@ -63,6 +63,7 @@ public class CompareCommand : ICommand
 
         public const string Comparing = "Comparing {0} → {1}";
         public const string RepositoryInitFailed = "Failed to initialize git repository at {0}";
+        public const string GitOperationFailed = "Git operation failed: {0}";
         public const string SourceBranchNotFound = "Source branch not found: {0}";
         public const string TargetBranchNotFound = "Target branch not found: {0}";
         public const string DotExported = "✓ DOT graph exported to: {0}";
@@ -394,14 +395,23 @@ public class CompareCommand : ICommand
         appSettings.RepositoryPath = Environment.CurrentDirectory;
 
         // Initialize and validate repository
-        var gitRepo = new GitRepository(appSettings.RepositoryPath);
+        using var gitRepo = new GitRepository(appSettings.RepositoryPath);
         if (!gitRepo.Initialize())
         {
             return CommandResult.Error(string.Format(Messages.RepositoryInitFailed, appSettings.RepositoryPath));
         }
 
-        var source = gitRepo.GetBranch(sourceBranch);
-        var target = gitRepo.GetBranch(targetBranch);
+        BranchInfo? source;
+        BranchInfo? target;
+        try
+        {
+            source = gitRepo.GetBranch(sourceBranch);
+            target = gitRepo.GetBranch(targetBranch);
+        }
+        catch (LibGit2Sharp.LibGit2SharpException ex)
+        {
+            return CommandResult.Error(string.Format(Messages.GitOperationFailed, ex.Message));
+        }
 
         if (source is null)
             return CommandResult.Error(
@@ -420,8 +430,16 @@ public class CompareCommand : ICommand
         var parserService = context.ServiceProvider.GetService<MigrationParserService>()
         ?? throw new InvalidOperationException(Messages.ParserServiceNotFound);
 
-        LoadBranchMigrations(gitRepo, source, appSettings.MigrationsPath, parserService, migrationRepository);
-        LoadBranchMigrations(gitRepo, target, appSettings.MigrationsPath, parserService, migrationRepository);
+        try
+        {
+            LoadBranchMigrations(gitRepo, source, appSettings.MigrationsPath, parserService, migrationRepository);
+            LoadBranchMigrations(gitRepo, target, appSettings.MigrationsPath, parserService, migrationRepository);
+        }
+        catch (LibGit2Sharp.LibGit2SharpException ex)
+        {
+            return CommandResult.Error(string.Format(Messages.GitOperationFailed, ex.Message));
+        }
+
         var diff = diffService.CompareBranches(source, target);
 
         // Optional DOT graph export
@@ -524,8 +542,6 @@ public class CompareCommand : ICommand
                 context.WriteColoredOutput(string.Format(Messages.ReportSaved, reportPath), ConsoleColor.Green);
             }
         }
-
-        gitRepo.Dispose();
 
         var exitCode = DetermineExitCode(diff);
         switch (exitCode)
