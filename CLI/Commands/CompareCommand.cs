@@ -145,13 +145,17 @@ public class CompareCommand : ICommand
                 string.Format(Messages.ExportPathNotResolved, path));
         }
 
-        // Ensure the resolved path stays within the repository directory
-        // Use OrdinalIgnoreCase for cross-platform compatibility
-        if (!fullPath.StartsWith(repositoryPath, StringComparison.OrdinalIgnoreCase))
+        // Ensure the resolved path stays within the repository directory.
+        // Windows and macOS file systems are case-insensitive by default; Linux and others are not.
+        var comparison = IsCaseInsensitiveFileSystem() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!fullPath.StartsWith(repositoryPath, comparison))
         {
             throw new ArgumentException(
                 string.Format(Messages.ExportPathOutsideRepository, path, repositoryPath));
         }
+
+        // Reject symlinks along the path whose final target lies outside the repository
+        EnsureLinksStayWithinRepository(fullPath, repositoryPath, comparison);
 
         // Check if the path contains directory traversal sequences that could bypass our validation
         // This is a defense-in-depth check
@@ -165,6 +169,74 @@ public class CompareCommand : ICommand
         }
 
         return fullPath;
+    }
+
+    private static bool IsCaseInsensitiveFileSystem() => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS();
+
+    /// <summary>
+    /// Walks from <paramref name="fullPath"/> up to the repository root and rejects any symbolic link whose
+    /// final target is outside the repository. Links that resolve back inside the repository (including
+    /// a repository root that is itself a link) are accepted.
+    /// </summary>
+    /// <param name="fullPath">The absolute target path. It may not exist yet.</param>
+    /// <param name="repositoryPath">The repository root with a trailing directory separator.</param>
+    /// <param name="comparison">The string comparison matching the file system's case sensitivity.</param>
+    /// <exception cref="ArgumentException">Thrown when a link on the path resolves outside the repository.</exception>
+    private static void EnsureLinksStayWithinRepository(
+        string fullPath,
+        string repositoryPath,
+        StringComparison comparison)
+    {
+        var repositoryRoot = repositoryPath.TrimEnd(Path.DirectorySeparatorChar);
+        var resolvedRoot = ResolveLinkTarget(repositoryRoot);
+
+        for (var current = fullPath;
+             current is not null && current.StartsWith(repositoryPath, comparison);
+             current = Path.GetDirectoryName(current))
+        {
+            var target = ResolveLinkTarget(current);
+            if (target is null)
+            {
+                continue;
+            }
+
+            var resolvedRootWithSeparator = resolvedRoot is null
+                ? null
+                : resolvedRoot + Path.DirectorySeparatorChar;
+            if (IsWithinDirectory(target, repositoryPath, comparison)
+                || (resolvedRootWithSeparator is not null
+                    && IsWithinDirectory(target, resolvedRootWithSeparator, comparison)))
+            {
+                continue;
+            }
+
+            throw new ArgumentException(
+                string.Format(Messages.ExportPathOutsideRepository, fullPath, repositoryPath));
+        }
+    }
+
+    /// <summary>
+    /// Returns the fully resolved target of a symbolic link, or <c>null</c> when the path is not a link.
+    /// </summary>
+    /// <param name="path">An absolute path; it may not exist.</param>
+    /// <returns>The absolute final target, or <c>null</c> when <paramref name="path"/> is not a link.</returns>
+    private static string? ResolveLinkTarget(string path)
+    {
+        FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+        if (info.LinkTarget is null)
+        {
+            return null;
+        }
+
+        // A dangling link has no resolvable final target; fall back to its immediate target so it is still checked.
+        return info.ResolveLinkTarget(returnFinalTarget: true)?.FullName
+            ?? Path.GetFullPath(info.LinkTarget, Path.GetDirectoryName(info.FullName) ?? string.Empty);
+    }
+
+    private static bool IsWithinDirectory(string path, string directoryWithSeparator, StringComparison comparison)
+    {
+        var trimmed = directoryWithSeparator.TrimEnd(Path.DirectorySeparatorChar);
+        return path.Equals(trimmed, comparison) || path.StartsWith(directoryWithSeparator, comparison);
     }
 
     public string GetDescription() => "Compare migrations between two branches and detect conflicts";

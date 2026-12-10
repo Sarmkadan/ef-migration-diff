@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using EfMigrationDiff.CLI.Commands;
 using Xunit;
 
@@ -204,6 +205,107 @@ namespace EfMigrationDiff.Tests
             Assert.NotNull(resolvedPath);
             Assert.EndsWith("output/file.dot", resolvedPath);
             Assert.StartsWith(repositoryPath, resolvedPath);
+        }
+
+        [Fact]
+        /// <summary>
+        /// Tests that a case-variant sibling of the repository is rejected on case-sensitive file systems.
+        /// /work/repo is a different directory from /work/Repo on Linux. Skipped on Windows and macOS,
+        /// where the two names refer to the same directory.
+        /// </summary>
+        public void ValidateAndResolvePath_CaseVariantSiblingDirectory_ShouldThrowOnCaseSensitiveFileSystem()
+        {
+            if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+            {
+                return;
+            }
+
+            // Arrange
+            var repositoryPath = "/work/Repo";
+            var siblingPath = "../repo/output.dot";
+
+            // Act & Assert
+            var exception = Assert.Throws<ArgumentException>(
+                () => CompareCommand.ValidateAndResolvePath(siblingPath, repositoryPath));
+
+            Assert.Contains("outside the repository directory", exception.Message);
+        }
+
+        [Fact]
+        /// <summary>
+        /// Tests that a symlinked subdirectory whose target lies outside the repository is rejected.
+        /// Skipped on Windows, where creating symbolic links requires elevated privileges.
+        /// </summary>
+        public void ValidateAndResolvePath_SymlinkedSubdirectoryOutsideRepository_ShouldThrowArgumentException()
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                return;
+            }
+
+            // Arrange
+            var root = CreateTempDirectory();
+            var linkPath = string.Empty;
+            try
+            {
+                var repositoryPath = Path.Combine(root, "repo");
+                var outsidePath = Path.Combine(root, "outside");
+                Directory.CreateDirectory(repositoryPath);
+                Directory.CreateDirectory(outsidePath);
+                linkPath = Path.Combine(repositoryPath, "link");
+                Directory.CreateSymbolicLink(linkPath, outsidePath);
+
+                // Act & Assert
+                var exception = Assert.Throws<ArgumentException>(
+                    () => CompareCommand.ValidateAndResolvePath(Path.Combine("link", "output.dot"), repositoryPath));
+
+                Assert.Contains("outside the repository directory", exception.Message);
+            }
+            finally
+            {
+                // Remove the link itself first so the recursive delete never follows it into the outside directory.
+                if (linkPath.Length > 0 && Directory.Exists(linkPath))
+                {
+                    Directory.Delete(linkPath);
+                }
+
+                Directory.Delete(root, recursive: true);
+            }
+        }
+
+        [Fact]
+        /// <summary>
+        /// Tests that a nested relative path through real, existing subdirectories is accepted.
+        /// Verifies that the symlink check does not reject ordinary directories inside the repository.
+        /// </summary>
+        public void ValidateAndResolvePath_NestedPathThroughExistingDirectories_ShouldReturnResolvedPath()
+        {
+            // Arrange
+            var root = CreateTempDirectory();
+            try
+            {
+                var repositoryPath = Path.Combine(root, "repo");
+                var nestedDirectory = Path.Combine(repositoryPath, "docs", "graphs");
+                Directory.CreateDirectory(nestedDirectory);
+
+                // Act
+                var resolvedPath = CompareCommand.ValidateAndResolvePath(
+                    Path.Combine("docs", "graphs", "output.dot"), repositoryPath);
+
+                // Assert
+                Assert.Equal(Path.GetFullPath(Path.Combine(nestedDirectory, "output.dot")), resolvedPath);
+            }
+            finally
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+
+        private static string CreateTempDirectory()
+        {
+            var path = Path.Combine(Path.GetTempPath(), "efmd-path-tests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(path);
+            return path;
         }
     }
 }
