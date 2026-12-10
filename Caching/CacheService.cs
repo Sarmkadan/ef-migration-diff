@@ -92,15 +92,15 @@ public class CacheService : IDisposable
         if (string.IsNullOrEmpty(key))
             return false;
 
-        _lock.EnterReadLock();
+        // Use an upgradeable read lock so we can promote to write lock if we need to remove an expired entry
+        _lock.EnterUpgradeableReadLock();
         try
         {
             if (_cache.TryGetValue(key, out var entry))
             {
                 if (entry.IsExpired)
                 {
-                    // Exit read lock and acquire write lock to remove expired entry
-                    _lock.ExitReadLock();
+                    // Remove expired entry
                     _lock.EnterWriteLock();
                     try
                     {
@@ -125,7 +125,7 @@ public class CacheService : IDisposable
         }
         finally
         {
-            _lock.ExitReadLock();
+            _lock.ExitUpgradeableReadLock();
         }
     }
 
