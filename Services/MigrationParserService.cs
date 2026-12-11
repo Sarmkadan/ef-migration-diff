@@ -297,8 +297,19 @@ public class MigrationParserService
         return operations;
     }
 
-    private static string? ExtractUpMethodBody(string content, out string? parameterName)
-        => ExtractMethodBody(content, UpMethodSignatureRegex, out parameterName);
+    /// <summary>
+    /// Extracts the source text between the braces of the Up method, skipping comments and string literals.
+    /// </summary>
+    /// <param name="content">Migration source text.</param>
+    /// <param name="parameterName">The MigrationBuilder parameter name, or null when no Up method is found.</param>
+    /// <param name="bodyStartIndex">Index in <paramref name="content"/> of the first character after the opening brace, or 0 when no Up method is found.</param>
+    /// <returns>The body text, or null when no Up method is found or its braces are unbalanced.</returns>
+    internal static string? ExtractUpMethodBody(string content, out string? parameterName, out int bodyStartIndex)
+    {
+        var signatureMatch = UpMethodSignatureRegex.Match(content);
+        bodyStartIndex = signatureMatch.Success ? signatureMatch.Index + signatureMatch.Length : 0;
+        return ExtractMethodBody(content, UpMethodSignatureRegex, out parameterName);
+    }
 
     private static string? ExtractMethodBody(string content, Regex signatureRegex, out string? parameterName)
     {

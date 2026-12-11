@@ -115,9 +115,10 @@ public class MigrationImpactAnalyzerLineTests
         var report = new MigrationImpactAnalyzer().AnalyzeMigration(migration);
 
         // Assert
-        report.IssuesDetected.Should().HaveCount(3);
+        report.IssuesDetected.Should().HaveCount(4);
         report.IssuesDetected.Single(i => i.Message.Contains("Index")).LineNumber.Should().Be(1);
         report.IssuesDetected.Single(i => i.Message.Contains("Nullable")).LineNumber.Should().Be(2);
+        report.IssuesDetected.Single(i => i.Message.Contains("alteration")).LineNumber.Should().Be(2);
         report.IssuesDetected.Single(i => i.Message.Contains("Table drop")).LineNumber.Should().Be(3);
     }
 

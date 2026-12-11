@@ -16,6 +16,7 @@ public class MigrationImpactAnalyzerTests
     private const string OldTimestamp = "20190101000000";
     private const string DropTableLine = "migrationBuilder.DropTable(name: \"Legacy\");";
     private const string DropColumnLine = "migrationBuilder.DropColumn(name: \"Legacy\", table: \"Users\");";
+    private const int UpBodyFirstLine = 5;
 
     private static readonly double CriticalIssueScoreWeight = ReadConstant<double>("CriticalIssueScoreWeight");
     private static readonly double WarningIssueScoreWeight = ReadConstant<double>("WarningIssueScoreWeight");
@@ -104,8 +105,8 @@ public class MigrationImpactAnalyzerTests
         var report = new MigrationImpactAnalyzer().AnalyzeMigration(migration);
 
         // Assert
-        report.IssuesDetected.Should().HaveCount(4, "one issue is reported per marker kind, not per occurrence");
-        report.RiskScore.Should().Be(2 * CriticalIssueScoreWeight + WarningIssueScoreWeight);
+        report.IssuesDetected.Should().HaveCount(5, "one issue is reported per marker kind, not per occurrence");
+        report.RiskScore.Should().Be(2 * CriticalIssueScoreWeight + 2 * WarningIssueScoreWeight);
         report.RiskScore.Should().BeLessThanOrEqualTo(MaxRiskScore);
     }
 
@@ -206,6 +207,111 @@ public class MigrationImpactAnalyzerTests
         analysis.GetAverageRiskScore().Should().BeApproximately(expectedAverage, 0.0001);
         analysis.GetAverageRiskScore().Should().BeApproximately(
             (MinRiskScore + CriticalIssueScoreWeight + 2 * CriticalIssueScoreWeight) / 3, 0.0001);
+    }
+
+    /// <summary>
+    /// Verifies that a CreateTable migration is not Critical: its DropTable lives only in Down, which is not analyzed.
+    /// </summary>
+    [Fact]
+    public void AnalyzeMigration_CreateTableOnly_IsNotCritical()
+    {
+        // Arrange
+        var migration = CreateMigrationWithUpAndDown(
+            up: "migrationBuilder.CreateTable(name: \"Widgets\", columns: table => new { Id = table.Column<int>() });",
+            down: DropTableLine);
+
+        // Act
+        var report = new MigrationImpactAnalyzer().AnalyzeMigration(migration);
+
+        // Assert
+        report.IssuesDetected.Should().BeEmpty();
+        report.HasCriticalIssues.Should().BeFalse();
+        report.RiskLevel.Should().NotBe(RiskLevel.Critical);
+    }
+
+    /// <summary>
+    /// Verifies that a RenameColumn in Up yields one Warning at its Up line and ignores the reverse rename in Down.
+    /// </summary>
+    [Fact]
+    public void AnalyzeMigration_RenameColumn_YieldsWarningAtUpLine()
+    {
+        // Arrange
+        var migration = CreateMigrationWithUpAndDown(
+            up: "migrationBuilder.RenameColumn(name: \"Old\", table: \"Users\", newName: \"New\");",
+            down: "migrationBuilder.RenameColumn(name: \"New\", table: \"Users\", newName: \"Old\");");
+
+        // Act
+        var report = new MigrationImpactAnalyzer().AnalyzeMigration(migration);
+
+        // Assert
+        report.IssuesDetected.Should().ContainSingle()
+            .Which.Should().BeEquivalentTo(new MigrationIssue
+            {
+                Severity = IssueSeverity.Warning,
+                Message = "Column rename detected - running instances using the old name break during rolling deploys",
+                LineNumber = UpBodyFirstLine
+            });
+        report.HasCriticalIssues.Should().BeFalse();
+    }
+
+    /// <summary>
+    /// Verifies that AddColumn with nullable: false and no default value yields one Critical issue at its line.
+    /// </summary>
+    [Fact]
+    public void AnalyzeMigration_NotNullAddColumnWithoutDefault_IsCritical()
+    {
+        // Arrange
+        var migration = CreateMigrationWithUpAndDown(
+            up: "migrationBuilder.AddColumn<string>(name: \"Code\", table: \"Users\", nullable: false);",
+            down: "migrationBuilder.DropColumn(name: \"Code\", table: \"Users\");");
+
+        // Act
+        var report = new MigrationImpactAnalyzer().AnalyzeMigration(migration);
+
+        // Assert
+        var issue = report.IssuesDetected.Should().ContainSingle().Subject;
+        issue.Severity.Should().Be(IssueSeverity.Critical);
+        issue.LineNumber.Should().Be(UpBodyFirstLine);
+        report.HasCriticalIssues.Should().BeTrue();
+    }
+
+    /// <summary>
+    /// Verifies that a non-null AddColumn supplying a defaultValue or defaultValueSql is not flagged as Critical.
+    /// </summary>
+    [Theory]
+    [InlineData("migrationBuilder.AddColumn<string>(name: \"Code\", table: \"Users\", nullable: false, defaultValue: \"\");")]
+    [InlineData("migrationBuilder.AddColumn<DateTime>(name: \"At\", table: \"Users\", nullable: false, defaultValueSql: \"GETUTCDATE()\");")]
+    public void AnalyzeMigration_NotNullAddColumnWithDefault_IsNotCritical(string upLine)
+    {
+        // Arrange
+        var migration = CreateMigrationWithUpAndDown(upLine, down: string.Empty);
+
+        // Act
+        var report = new MigrationImpactAnalyzer().AnalyzeMigration(migration);
+
+        // Assert
+        report.HasCriticalIssues.Should().BeFalse();
+    }
+
+    /// <summary>
+    /// Builds a migration source file whose first Up body line is <see cref="UpBodyFirstLine"/>.
+    /// </summary>
+    private static Migration CreateMigrationWithUpAndDown(string up, string down)
+    {
+        var content = string.Join("\n",
+            "public partial class Test : Migration",
+            "{",
+            "    protected override void Up(MigrationBuilder migrationBuilder)",
+            "    {",
+            "        " + up,
+            "    }",
+            "",
+            "    protected override void Down(MigrationBuilder migrationBuilder)",
+            "    {",
+            "        " + down,
+            "    }",
+            "}");
+        return CreateMigration(content);
     }
 
     private static Migration CreateMigration(string content, string timestamp = OldTimestamp)
