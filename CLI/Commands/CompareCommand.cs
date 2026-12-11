@@ -82,6 +82,8 @@ public class CompareCommand : ICommand
         public const string BreakingChangesError = "Breaking schema changes detected";
         public const string NonBreakingChanges = "Non-breaking schema changes detected";
         public const string NoChanges = "No schema changes between the branches";
+        public const string UnknownReportFormat =
+            "Unknown report format '{0}'. Valid formats: text, json, html, markdown (or md).";
     }
 
     /// <summary>
@@ -426,6 +428,27 @@ public class CompareCommand : ICommand
     };
 
     /// <summary>
+    /// Maps a report format name to its canonical constant. The match ignores case; <c>md</c> maps to <c>markdown</c>.
+    /// </summary>
+    /// <param name="value">The format name from <c>--format</c> or configuration.</param>
+    /// <param name="format">The canonical format name when the value is supported; otherwise an empty string.</param>
+    /// <returns><see langword="true"/> when the format is supported; otherwise <see langword="false"/>.</returns>
+    private static bool TryResolveReportFormat(string value, out string format)
+    {
+        format = value.ToLowerInvariant() switch
+        {
+            Constants.ReportFormats.Text => Constants.ReportFormats.Text,
+            Constants.ReportFormats.Json => Constants.ReportFormats.Json,
+            Constants.ReportFormats.Html => Constants.ReportFormats.Html,
+            Constants.ReportFormats.Markdown or Constants.ReportFormats.MarkdownAlias =>
+                Constants.ReportFormats.Markdown,
+            _ => string.Empty
+        };
+
+        return format.Length > 0;
+    }
+
+    /// <summary>
     /// Executes migration comparison between source and target branches.
     /// Validates arguments, initializes repositories, performs diff analysis, and generates reports.
     /// </summary>
@@ -451,6 +474,17 @@ public class CompareCommand : ICommand
 
         // Check for optional format override
         string? format = context.GetOption(OptionNames.Format);
+
+        // Resolve the format before any work so an unknown value fails instead of silently producing text.
+        string requestedFormat = string.IsNullOrEmpty(format) ? appSettings.ReportFormat : format;
+        if (!TryResolveReportFormat(requestedFormat, out string reportFormat))
+        {
+            return CommandResult.Error(
+                string.Format(Messages.UnknownReportFormat, requestedFormat),
+                Constants.ExitCodes.UsageError);
+        }
+
+        appSettings.ReportFormat = reportFormat;
 
         context.WriteColoredOutput(string.Format(Messages.Comparing, sourceBranch, targetBranch), ConsoleColor.Cyan);
 
@@ -573,11 +607,6 @@ public class CompareCommand : ICommand
             // Generate report
             appSettings.EnsureOutputDirectory();
 
-            if (!string.IsNullOrEmpty(format))
-            {
-                appSettings.ReportFormat = format;
-            }
-
             var reportPath = Path.Combine(
                 appSettings.GetOutputDirectory(),
                 appSettings.GetReportFilename(ReportNames.ComparisonBase));
@@ -586,6 +615,7 @@ public class CompareCommand : ICommand
             {
                 Constants.ReportFormats.Json => reportService.GenerateJsonReport(diff),
                 Constants.ReportFormats.Html => reportService.GenerateHtmlReport(diff),
+                Constants.ReportFormats.Markdown => reportService.GenerateMarkdownReport(diff),
                 _ => reportService.GenerateTextReport(diff)
             };
 

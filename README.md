@@ -358,13 +358,13 @@ Arguments and options:
 |-------------------|---------|-------------|
 | `[source]` | `SourceBranch` from configuration (`develop`) | Branch to compare from. |
 | `[target]` | `TargetBranch` from configuration (`main`) | Branch to compare against. |
-| `--format <fmt>`, `-f <fmt>` | `text` | Report format: `text`, `json` or `html`. Any other value produces the text report. Ignored with `--summary`. |
+| `--format <fmt>`, `-f <fmt>` | `text` | Report format: `text`, `json`, `html` or `markdown` (alias `md`). Names are case-insensitive. An unknown value fails with exit code `64` and lists the valid formats. With `--summary` no report is written. |
 | `--dot <path>` | none | Also writes the migration dependency graph as a Graphviz DOT file. The path must be relative and stay inside the repository directory. |
 | `--summary` | off | Prints the counts only and does not write a report file. |
 
 Notes:
 
-- The report file name is `migration-comparison-<UTC timestamp>.<ext>`, where the extension follows the format (`.txt`, `.json` or `.html`).
+- The report file name is `migration-comparison-<UTC timestamp>.<ext>`, where the extension follows the format (`.txt`, `.json`, `.html` or `.md`).
 - With `--format json`, the report is written to stdout so it can be piped. Status lines go to stderr.
 - The exit code follows the contract in [CI Gating with Exit Codes](#ci-gating-with-exit-codes).
 
@@ -382,6 +382,9 @@ ef-migration-diff compare feature/orders main --summary
 
 # Write an HTML report and a DOT dependency graph
 ef-migration-diff compare develop main --format html --dot graphs/migrations.dot
+
+# Write a Markdown report to ./reports/migration-comparison-<timestamp>.md, ready to paste into a PR comment
+ef-migration-diff compare develop main --format markdown
 ```
 
 ## CI Gating with Exit Codes

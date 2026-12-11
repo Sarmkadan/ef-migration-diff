@@ -33,9 +33,10 @@ public class EfMigrationDiffOptions
     public string OutputPath { get; set; } = "./reports";
 
     /// <summary>
-    /// Gets or sets the format of the diff report: <c>text</c>, <c>json</c> or <c>html</c>. Defaults to <c>text</c>.
+    /// Gets or sets the report format: <c>text</c>, <c>json</c>, <c>html</c>, <c>markdown</c>. Defaults to <c>text</c>.
     /// </summary>
-    [RegularExpression("^(text|json|html)$", ErrorMessage = "ReportFormat must be 'text', 'json', or 'html'")]
+    [RegularExpression("(?i)^(text|json|html|markdown|md)$",
+        ErrorMessage = "ReportFormat must be 'text', 'json', 'html', 'markdown', or 'md'")]
     public string ReportFormat { get; set; } = "text";
 
     /// <summary>
@@ -174,9 +175,11 @@ public class EfMigrationDiffOptions
             else if (!reportFormat.Equals("text", StringComparison.OrdinalIgnoreCase) &&
                     !reportFormat.Equals("json", StringComparison.OrdinalIgnoreCase) &&
                     !reportFormat.Equals("html", StringComparison.OrdinalIgnoreCase) &&
+                    !reportFormat.Equals("markdown", StringComparison.OrdinalIgnoreCase) &&
+                    !reportFormat.Equals("md", StringComparison.OrdinalIgnoreCase) &&
                     !reportFormat.Equals("csv", StringComparison.OrdinalIgnoreCase))
             {
-                errors.Add("ReportFormat must be 'text', 'json', 'html', or 'csv'.");
+                errors.Add("ReportFormat must be 'text', 'json', 'html', 'markdown', 'md', or 'csv'.");
             }
         }
 

@@ -1,4 +1,5 @@
 #nullable enable
+using EfMigrationDiff.Formatters;
 using EfMigrationDiff.Models;
 using System.Text;
 using System.Text.Json;
@@ -33,6 +34,18 @@ public class ReportGenerationService
         AppendDestructiveChangesSummary(sb, diff);
 
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// Generates a Markdown report of a migration diff, suitable for pasting into pull request comments.
+    /// </summary>
+    /// <param name="diff">The diff to render.</param>
+    /// <returns>The report as a Markdown document.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="diff"/> is null.</exception>
+    public string GenerateMarkdownReport(MigrationDiff diff)
+    {
+        ArgumentNullException.ThrowIfNull(diff);
+        return new MarkdownFormatter().GenerateMarkdownReport(diff);
     }
 
     /// <summary>

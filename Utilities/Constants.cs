@@ -49,6 +49,8 @@ public static class Constants
         public const string Text = "text";
         public const string Json = "json";
         public const string Html = "html";
+        public const string Markdown = "markdown";
+        public const string MarkdownAlias = "md";
         public const string Xml = "xml";
     }
 

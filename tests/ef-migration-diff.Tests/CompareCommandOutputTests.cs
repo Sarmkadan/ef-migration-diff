@@ -1,7 +1,9 @@
 using System;
 using System.IO;
 using EfMigrationDiff.CLI;
+using EfMigrationDiff.CLI.Commands;
 using EfMigrationDiff.Models;
+using EfMigrationDiff.Utilities;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -292,5 +294,108 @@ namespace EfMigrationDiff.Tests
             Assert.Contains("feature/branch-with-spaces", context.ParsedArguments);
             Assert.Contains("main", context.ParsedArguments);
         }
+    }
+
+    /// <summary>
+    /// Tests that <c>compare --format</c> selects the report format by name, ignoring case, and writes a file
+    /// whose extension matches the format. Uses the throwaway repository from <see cref="CompareRepositoryFixture"/>.
+    /// </summary>
+    [Collection(CompareExitCodeCollection.Name)]
+    public sealed class CompareReportFormatTests
+    {
+        private readonly CompareRepositoryFixture _fixture;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="CompareReportFormatTests"/> class.
+        /// </summary>
+        /// <param name="fixture">The repository fixture that provides the branches and working directory.</param>
+        public CompareReportFormatTests(CompareRepositoryFixture fixture)
+        {
+            _fixture = fixture;
+        }
+
+        [Theory]
+        [InlineData("markdown")]
+        [InlineData("md")]
+        [InlineData("MD")]
+        public async Task Compare_MarkdownFormat_WritesMarkdownReportToMdFile(string format)
+        {
+            var (result, reports) = await RunCompareAsync(format);
+
+            Assert.True(result.Success);
+            Assert.Equal(Constants.ExitCodes.DiffFound, result.ExitCode);
+            var report = Assert.Single(reports);
+            Assert.Equal(".md", report.Extension);
+            Assert.StartsWith("# Migration Diff Report", report.Content);
+        }
+
+        [Theory]
+        [InlineData("json")]
+        [InlineData("JSON")]
+        [InlineData("Json")]
+        public async Task Compare_JsonFormat_IsMatchedCaseInsensitively(string format)
+        {
+            var (result, reports) = await RunCompareAsync(format);
+
+            Assert.True(result.Success);
+            var report = Assert.Single(reports);
+            Assert.Equal(".json", report.Extension);
+            using var document = System.Text.Json.JsonDocument.Parse(report.Content);
+            Assert.Equal(System.Text.Json.JsonValueKind.Object, document.RootElement.ValueKind);
+        }
+
+        [Theory]
+        [InlineData("csv")]
+        [InlineData("xml")]
+        [InlineData("yaml")]
+        public async Task Compare_UnknownFormat_ReturnsUsageErrorAndWritesNoReport(string format)
+        {
+            var (result, reports) = await RunCompareAsync(format);
+
+            Assert.False(result.Success);
+            Assert.Equal(Constants.ExitCodes.UsageError, result.ExitCode);
+            Assert.Contains("markdown", result.Message);
+            Assert.Empty(reports);
+        }
+
+        private sealed record WrittenReport(string Extension, string Content);
+
+        /// <summary>
+        /// Runs compare for the additive scenario with the given format, then collects and removes the written reports.
+        /// </summary>
+        private async Task<(CommandResult Result, List<WrittenReport> Reports)> RunCompareAsync(string format)
+        {
+            var reportsDirectory = Path.Combine(Environment.CurrentDirectory, "reports");
+            var before = ListReports(reportsDirectory);
+
+            using var services = _fixture.CreateServices();
+            var executor = new CommandExecutor().RegisterCommand("compare", new CompareCommand());
+            var result = await executor.ExecuteAsync(
+                "compare",
+                new[]
+                {
+                    CompareRepositoryFixture.AdditiveBranch,
+                    CompareRepositoryFixture.MainBranch,
+                    "--format",
+                    format
+                },
+                services,
+                TextWriter.Null,
+                TextWriter.Null);
+
+            var reports = new List<WrittenReport>();
+            foreach (var path in ListReports(reportsDirectory).Except(before))
+            {
+                reports.Add(new WrittenReport(Path.GetExtension(path), File.ReadAllText(path)));
+                File.Delete(path);
+            }
+
+            return (result, reports);
+        }
+
+        private static string[] ListReports(string directory) =>
+            Directory.Exists(directory)
+                ? Directory.GetFiles(directory, "migration-comparison-*")
+                : Array.Empty<string>();
     }
 }

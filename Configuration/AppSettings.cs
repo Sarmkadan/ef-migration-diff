@@ -27,9 +27,10 @@ public class AppSettings
     public string OutputPath { get; set; } = "./reports";
 
     /// <summary>
-    /// Gets or sets the report format (text, json, html).
+    /// Gets or sets the report format (text, json, html, markdown or md). Matched case-insensitively.
     /// </summary>
-    [RegularExpression("^(text|json|html)$", ErrorMessage = "ReportFormat must be 'text', 'json', or 'html'")]
+    [RegularExpression("(?i)^(text|json|html|markdown|md)$",
+        ErrorMessage = "ReportFormat must be 'text', 'json', 'html', 'markdown', or 'md'")]
     public string ReportFormat { get; set; } = "text";
 
     /// <summary>
@@ -152,6 +153,7 @@ public class AppSettings
         {
             "json" => ".json",
             "html" => ".html",
+            "markdown" or "md" => ".md",
             _ => ".txt"
         };
 
