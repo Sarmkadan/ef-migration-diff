@@ -101,6 +101,14 @@ public class EfMigrationDiffOptions
     public string[] IgnoredMigrations { get; set; } = Array.Empty<string>();
 
     /// <summary>
+    /// Gets or sets the breaking change findings accepted as known. Each entry is a rule ID (<c>EFMD002</c>),
+    /// a table glob (<c>Audit*</c>, case-insensitive, <c>*</c> and <c>?</c> wildcards) or a <c>RULE:TABLE</c> pair.
+    /// Matched findings are still reported, marked as suppressed, but do not make <c>compare</c> return the breaking exit code.
+    /// Defaults to an empty array.
+    /// </summary>
+    public string[] SuppressedBreakingChanges { get; set; } = Array.Empty<string>();
+
+    /// <summary>
     /// Validates the configuration options.
     /// </summary>
     /// <returns>A list of validation errors, or empty list if valid.</returns>

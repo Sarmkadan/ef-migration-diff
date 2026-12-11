@@ -253,22 +253,84 @@ public class CompareCommand : ICommand
     /// <see cref="Constants.ExitCodes.DiffFound"/> or <see cref="Constants.ExitCodes.NoDiff"/>.
     /// </returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="diff"/> is null.</exception>
-    public static int DetermineExitCode(MigrationDiff diff)
+    public static int DetermineExitCode(MigrationDiff diff) => DetermineExitCode(diff, Array.Empty<string>());
+
+    /// <summary>
+    /// Maps a branch comparison onto the compare exit code contract, treating breaking findings matched by a
+    /// suppression entry as accepted. Suppressed findings do not produce <see cref="Constants.ExitCodes.BreakingChangesFound"/>.
+    /// </summary>
+    /// <param name="diff">The comparison result. Cannot be null.</param>
+    /// <param name="suppressions">Suppression entries (rule IDs, table globs or <c>RULE:TABLE</c> pairs). Cannot be null.</param>
+    /// <returns>
+    /// <see cref="Constants.ExitCodes.ConflictsFound"/>, <see cref="Constants.ExitCodes.BreakingChangesFound"/>,
+    /// <see cref="Constants.ExitCodes.DiffFound"/> or <see cref="Constants.ExitCodes.NoDiff"/>.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="diff"/> or <paramref name="suppressions"/> is null.</exception>
+    /// <exception cref="ArgumentException">Thrown when a suppression entry is empty or malformed.</exception>
+    public static int DetermineExitCode(MigrationDiff diff, IReadOnlyCollection<string> suppressions)
     {
         ArgumentNullException.ThrowIfNull(diff);
+        ArgumentNullException.ThrowIfNull(suppressions);
 
         if (diff.HasBlockingConflicts())
             return Constants.ExitCodes.ConflictsFound;
 
         var changes = GetDiffScopedSchemaChanges(diff);
-        var classifications = new BreakingChangeDetector(NullLogger<BreakingChangeDetector>.Instance)
-            .ClassifyChanges(changes);
+        var classifications = ClassifyBreakingChanges(changes, suppressions);
 
-        if (classifications.Any(classification => classification.Severity == BreakingChangeSeverity.Breaking))
+        if (classifications.Any(classification => classification.Severity == BreakingChangeSeverity.Breaking && !classification.IsSuppressed))
             return Constants.ExitCodes.BreakingChangesFound;
 
         var hasChanges = changes.Count > 0 || diff.GetMigrationsNeedingAttention() > 0 || diff.HasConflicts();
         return hasChanges ? Constants.ExitCodes.DiffFound : Constants.ExitCodes.NoDiff;
+    }
+
+    /// <summary>
+    /// Classifies schema changes as breaking, warning or safe and marks the findings matched by suppression entries.
+    /// </summary>
+    /// <param name="changes">The schema changes to classify. Cannot be null.</param>
+    /// <param name="suppressions">Suppression entries. Cannot be null.</param>
+    /// <returns>One classification per change, with <see cref="BreakingChangeClassification.IsSuppressed"/> applied.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="changes"/> or <paramref name="suppressions"/> is null.</exception>
+    /// <exception cref="ArgumentException">Thrown when a suppression entry is empty or malformed.</exception>
+    private static IReadOnlyList<BreakingChangeClassification> ClassifyBreakingChanges(
+        IReadOnlyList<SchemaChange> changes,
+        IEnumerable<string> suppressions)
+    {
+        ArgumentNullException.ThrowIfNull(changes);
+        ArgumentNullException.ThrowIfNull(suppressions);
+
+        var classifications = new BreakingChangeDetector(NullLogger<BreakingChangeDetector>.Instance)
+            .ClassifyChanges(changes);
+
+        return BreakingChangeSuppressionMatcher.Apply(classifications, suppressions);
+    }
+
+    /// <summary>
+    /// Writes one line per breaking change finding, prefixed with its rule ID, so suppression entries can be built from the output.
+    /// </summary>
+    /// <param name="context">The command context to write to. Cannot be null.</param>
+    /// <param name="findings">The classifications to report; safe classifications are skipped. Cannot be null.</param>
+    /// <param name="toErrorOutput">True to write to the error stream, which keeps JSON report output on stdout clean.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="context"/> or <paramref name="findings"/> is null.</exception>
+    private static void WriteBreakingFindings(
+        CommandContext context,
+        IEnumerable<BreakingChangeClassification> findings,
+        bool toErrorOutput)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(findings);
+
+        foreach (var finding in findings.Where(classification => classification.RuleId is not null))
+        {
+            var suppressed = finding.IsSuppressed ? " (suppressed)" : string.Empty;
+            var line = $"[{finding.RuleId}] {finding.FindingSeverity}{suppressed}: {finding.Reason}";
+
+            if (toErrorOutput)
+                context.ErrorOutput.WriteLine(line);
+            else
+                context.WriteOutput(line);
+        }
     }
 
     /// <summary>
@@ -543,7 +605,12 @@ public class CompareCommand : ICommand
             }
         }
 
-        var exitCode = DetermineExitCode(diff);
+        var exitCode = DetermineExitCode(diff, appSettings.SuppressedBreakingChanges);
+        WriteBreakingFindings(
+            context,
+            ClassifyBreakingChanges(GetDiffScopedSchemaChanges(diff), appSettings.SuppressedBreakingChanges),
+            toErrorOutput: appSettings.ReportFormat == Constants.ReportFormats.Json);
+
         switch (exitCode)
         {
             case Constants.ExitCodes.ConflictsFound:

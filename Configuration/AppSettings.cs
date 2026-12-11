@@ -76,6 +76,12 @@ public class AppSettings
     public SchemaDiffOptions SchemaDiff { get; set; } = SchemaDiffOptions.Default;
 
     /// <summary>
+    /// Gets or sets the breaking change suppression entries: rule IDs, table globs or <c>RULE:TABLE</c> pairs.
+    /// Matched findings do not make <c>compare</c> return the breaking exit code.
+    /// </summary>
+    public string[] SuppressedBreakingChanges { get; set; } = Array.Empty<string>();
+
+    /// <summary>
     /// Returns a string representation of the app settings.
     /// </summary>
     public override string ToString() => $"AppSettings {{ RepositoryPath = {RepositoryPath}, MigrationsPath = {MigrationsPath}, OutputPath = {OutputPath}, ReportFormat = {ReportFormat}, EnableDetailedLogging = {EnableDetailedLogging}, MaxConcurrentAnalysis = {MaxConcurrentAnalysis} }}";
@@ -195,7 +201,8 @@ public class AppSettings
             SourceBranch = SourceBranch,
             TargetBranch = TargetBranch,
             SchemaDiff = SchemaDiff,
-            IgnoredMigrations = Array.Empty<string>()
+            IgnoredMigrations = Array.Empty<string>(),
+            SuppressedBreakingChanges = SuppressedBreakingChanges ?? Array.Empty<string>()
         };
     }
 

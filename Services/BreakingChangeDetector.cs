@@ -61,103 +61,95 @@ public class BreakingChangeDetector : IChangeDetector<BreakingChangeClassificati
     }
 
     /// <summary>
-    /// Classifies a single schema change as Breaking vs Safe.
+    /// Classifies a single schema change as Breaking vs Safe, attaching the rule ID and finding severity for findings.
     /// </summary>
     /// <param name="change">Schema change to classify</param>
-    /// <returns>Classification result with severity and reason</returns>
+    /// <returns>Classification result with severity, rule ID and reason. Safe changes have no rule ID.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="change"/> is null.</exception>
     public BreakingChangeClassification ClassifyChange(SchemaChange change)
     {
         ArgumentNullException.ThrowIfNull(change);
-        // Check for destructive changes (always breaking)
+
         if (change.IsDestructive())
         {
-            return new BreakingChangeClassification(
-                change,
-                BreakingChangeSeverity.Breaking,
-                "destructive operation: " + GetDestructiveReason(change)
-            );
-        }
-
-        // Check for type narrowing (always breaking)
-        if (change.ChangeType == SqlChangeType.ModifyColumn)
-        {
-            var narrowingReason = CheckTypeNarrowing(change);
-            if (narrowingReason != null)
+            var (ruleId, severity) = change.ChangeType switch
             {
-                return new BreakingChangeClassification(
-                    change,
-                    BreakingChangeSeverity.Breaking,
-                    narrowingReason
-                );
-            }
+                SqlChangeType.DropTable => (BreakingChangeRuleIds.DropTable, FindingSeverity.DataLoss),
+                SqlChangeType.DropColumn => (BreakingChangeRuleIds.DropColumn, FindingSeverity.DataLoss),
+                _ => (BreakingChangeRuleIds.DropObject, FindingSeverity.Blocking)
+            };
+            return CreateFinding(change, ruleId, severity, "destructive operation: " + GetDestructiveReason(change));
         }
 
-        // Check for adding non-nullable column without default (breaking)
+        if (change.ChangeType == SqlChangeType.ModifyColumn && CheckTypeNarrowing(change) is { } narrowingReason)
+        {
+            return CreateFinding(change, BreakingChangeRuleIds.TypeNarrowing, FindingSeverity.Blocking, narrowingReason);
+        }
+
         if (change.ChangeType == SqlChangeType.AddColumn)
         {
-            var nonNullableReason = CheckNonNullableColumn(change);
-            if (nonNullableReason != null)
+            if (CheckNonNullableColumn(change) is { } nonNullableReason)
             {
-                return new BreakingChangeClassification(
-                    change,
-                    BreakingChangeSeverity.Breaking,
-                    nonNullableReason
-                );
+                return CreateFinding(change, BreakingChangeRuleIds.NonNullableColumnWithoutDefault, FindingSeverity.Blocking, nonNullableReason);
+            }
+
+            if (CheckNullableColumn(change) is { } nullableReason)
+            {
+                return CreateSafe(change, nullableReason);
             }
         }
 
-        // Check for dropping primary key or unique constraint (breaking)
-        if (change.ChangeType == SqlChangeType.DropForeignKey ||
-            change.ChangeType == SqlChangeType.DropIndex)
-        {
-            return new BreakingChangeClassification(
-                change,
-                BreakingChangeSeverity.Breaking,
-                "removes constraint or index that may be depended upon by application code"
-            );
-        }
-
-        // Check for adding nullable column (safe)
-        if (change.ChangeType == SqlChangeType.AddColumn)
-        {
-            var nullableReason = CheckNullableColumn(change);
-            if (nullableReason != null)
-            {
-                return new BreakingChangeClassification(
-                    change,
-                    BreakingChangeSeverity.Safe,
-                    nullableReason
-                );
-            }
-        }
-
-        // Check for renaming objects (potential warning - affects references)
+        // Renames may break application code that references the old name
         if (change.ChangeType == SqlChangeType.Rename)
         {
-            return new BreakingChangeClassification(
+            return CreateFinding(
                 change,
-                BreakingChangeSeverity.Warning,
-                "object renamed - may affect application code that references old name"
-            );
+                BreakingChangeRuleIds.Rename,
+                FindingSeverity.Warning,
+                "object renamed - may affect application code that references old name");
         }
 
-        // Check for adding foreign key (warning - affects relationships)
+        // Foreign keys affect relationships and data integrity
         if (change.ChangeType == SqlChangeType.AddForeignKey)
         {
-            return new BreakingChangeClassification(
+            return CreateFinding(
                 change,
-                BreakingChangeSeverity.Warning,
-                "foreign key added - may affect data integrity constraints"
-            );
+                BreakingChangeRuleIds.AddForeignKey,
+                FindingSeverity.Warning,
+                "foreign key added - may affect data integrity constraints");
         }
 
-        // Safe changes
-        return new BreakingChangeClassification(
-            change,
-            BreakingChangeSeverity.Safe,
-            "backward compatible change"
-        );
+        return CreateSafe(change, "backward compatible change");
     }
+
+    /// <summary>
+    /// Creates a classification for a finding, mapping its finding severity onto the coarse verdict.
+    /// </summary>
+    /// <param name="change">The schema change that produced the finding.</param>
+    /// <param name="ruleId">The rule ID that matched, such as <c>EFMD001</c>.</param>
+    /// <param name="severity">The finding severity. <see cref="FindingSeverity.DataLoss"/> and <see cref="FindingSeverity.Blocking"/> map to <see cref="BreakingChangeSeverity.Breaking"/>.</param>
+    /// <param name="reason">Human-readable reason for the finding.</param>
+    /// <returns>The classification, not suppressed.</returns>
+    private static BreakingChangeClassification CreateFinding(
+        SchemaChange change,
+        string ruleId,
+        FindingSeverity severity,
+        string reason) =>
+        new(
+            change,
+            severity == FindingSeverity.Warning ? BreakingChangeSeverity.Warning : BreakingChangeSeverity.Breaking,
+            reason,
+            ruleId,
+            severity);
+
+    /// <summary>
+    /// Creates a classification for a change that is backward compatible.
+    /// </summary>
+    /// <param name="change">The schema change that was checked.</param>
+    /// <param name="reason">Human-readable reason for the classification.</param>
+    /// <returns>The safe classification, without a rule ID or finding severity.</returns>
+    private static BreakingChangeClassification CreateSafe(SchemaChange change, string reason) =>
+        new(change, BreakingChangeSeverity.Safe, reason);
 
     /// <summary>
     /// Gets the breaking change classification for a diff result.
@@ -338,11 +330,59 @@ public enum BreakingChangeSeverity
 /// <param name="Change">The schema change that was classified</param>
 /// <param name="Severity">The severity level (Safe/Breaking/Warning)</param>
 /// <param name="Reason">Human-readable reason for the classification</param>
+/// <param name="RuleId">The rule that produced a finding, such as <c>EFMD001</c>; null for safe changes.</param>
+/// <param name="FindingSeverity">The finding severity; null for safe changes.</param>
+/// <param name="IsSuppressed">True when a configured suppression accepts the finding, so it does not fail CI.</param>
 public sealed record BreakingChangeClassification(
     SchemaChange Change,
     BreakingChangeSeverity Severity,
-    string Reason
+    string Reason,
+    string? RuleId = null,
+    FindingSeverity? FindingSeverity = null,
+    bool IsSuppressed = false
 );
+
+/// <summary>
+/// Finding severity of a breaking change rule, from most to least severe in terms of data impact.
+/// </summary>
+public enum FindingSeverity
+{
+    /// <summary>Change may be a warning only and does not break existing consumers by itself.</summary>
+    Warning = 0,
+
+    /// <summary>Change breaks existing consumers or constraints without removing stored data.</summary>
+    Blocking = 1,
+
+    /// <summary>Change removes stored data (dropped tables or columns).</summary>
+    DataLoss = 2
+}
+
+/// <summary>
+/// Stable rule identifiers emitted with breaking change findings. Use them in suppression entries.
+/// </summary>
+public static class BreakingChangeRuleIds
+{
+    /// <summary>Dropping a table (<see cref="FindingSeverity.DataLoss"/>).</summary>
+    public const string DropTable = "EFMD001";
+
+    /// <summary>Dropping a column (<see cref="FindingSeverity.DataLoss"/>).</summary>
+    public const string DropColumn = "EFMD002";
+
+    /// <summary>Dropping an index, foreign key, view or stored procedure (<see cref="FindingSeverity.Blocking"/>).</summary>
+    public const string DropObject = "EFMD003";
+
+    /// <summary>Narrowing a column type, precision or scale (<see cref="FindingSeverity.Blocking"/>).</summary>
+    public const string TypeNarrowing = "EFMD004";
+
+    /// <summary>Adding a non-nullable column without a default value (<see cref="FindingSeverity.Blocking"/>).</summary>
+    public const string NonNullableColumnWithoutDefault = "EFMD005";
+
+    /// <summary>Renaming a table, column or other object (<see cref="FindingSeverity.Warning"/>).</summary>
+    public const string Rename = "EFMD006";
+
+    /// <summary>Adding a foreign key (<see cref="FindingSeverity.Warning"/>).</summary>
+    public const string AddForeignKey = "EFMD007";
+}
 
 /// <summary>
 /// Summary of breaking change analysis for a schema diff result.

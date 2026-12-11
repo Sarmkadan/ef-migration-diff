@@ -241,7 +241,11 @@ public static class ConfigFileLoader
 
             IgnoredMigrations = overrideOptions.IgnoredMigrations?.Length > 0
                 ? overrideOptions.IgnoredMigrations
-                : baseOptions.IgnoredMigrations
+                : baseOptions.IgnoredMigrations,
+
+            SuppressedBreakingChanges = overrideOptions.SuppressedBreakingChanges?.Length > 0
+                ? overrideOptions.SuppressedBreakingChanges
+                : baseOptions.SuppressedBreakingChanges
         };
 
         return result;

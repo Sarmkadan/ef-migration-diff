@@ -152,6 +152,7 @@ public static class DependencyInjection
             settings.SourceBranch = options.SourceBranch;
             settings.TargetBranch = options.TargetBranch;
             settings.SchemaDiff = options.SchemaDiff ?? SchemaDiffOptions.Default;
+            settings.SuppressedBreakingChanges = options.SuppressedBreakingChanges ?? Array.Empty<string>();
         });
 
         return services.BuildServiceProvider();
