@@ -16,14 +16,15 @@ public sealed class GitRepositoryTests : IDisposable
         Path.GetTempPath(),
         $"ef-migration-diff-gitrepo-{Guid.NewGuid():N}");
 
+    private readonly Repository _repository;
+
     public GitRepositoryTests()
     {
         Directory.CreateDirectory(_repositoryPath);
 
-        using var repository = new Repository(Repository.Init(_repositoryPath));
-        File.WriteAllText(Path.Combine(_repositoryPath, "README.md"), "test");
-        Commands.Stage(repository, "README.md");
-        repository.Commit("initial commit", Author, Author);
+        _repository = new Repository(Repository.Init(_repositoryPath));
+        _repository.Refs.UpdateTarget("HEAD", "refs/heads/main");
+        CommitFile("README.md", "test", "initial commit");
     }
 
     [Fact]
@@ -52,8 +53,170 @@ public sealed class GitRepositoryTests : IDisposable
         branch.Should().BeNull();
     }
 
+    [Fact]
+    public void Initialize_MissingDirectory_ShouldReturnFalse()
+    {
+        var missingPath = Path.Combine(Path.GetTempPath(), $"ef-migration-diff-missing-{Guid.NewGuid():N}");
+        using var sut = new GitRepository(missingPath);
+
+        sut.Initialize().Should().BeFalse();
+    }
+
+    [Fact]
+    public void Initialize_RepositoryPath_ShouldReturnTrue()
+    {
+        using var sut = new GitRepository(_repositoryPath);
+
+        sut.Initialize().Should().BeTrue();
+    }
+
+    [Fact]
+    public void GetAllBranches_MainAndFeature_ShouldReportTipShas()
+    {
+        _repository.CreateBranch("feature");
+        Checkout("feature");
+        var featureTip = CommitFile("feature.txt", "feature", "feature commit").Sha;
+        Checkout("main");
+        var mainTip = _repository.Head.Tip.Sha;
+
+        using var sut = OpenRepository();
+
+        var tips = sut.GetAllBranches().ToDictionary(b => b.BranchName, b => b.CommitHash);
+        tips.Should().ContainKey("main").WhoseValue.Should().Be(mainTip);
+        tips.Should().ContainKey("feature").WhoseValue.Should().Be(featureTip);
+    }
+
+    [Fact]
+    public void GetCommitsBetween_FeatureAheadOfMain_ShouldReturnOnlyFeatureCommits()
+    {
+        _repository.CreateBranch("feature");
+        Checkout("feature");
+        var first = CommitFile("feature-one.txt", "1", "feature 1").Sha;
+        var second = CommitFile("feature-two.txt", "2", "feature 2").Sha;
+        Checkout("main");
+        CommitFile("main-only.txt", "m", "main only");
+
+        using var sut = OpenRepository();
+
+        sut.GetCommitsBetween("feature", "main").Should().BeEquivalentTo(new[] { first, second });
+    }
+
+    [Fact]
+    public void GetCommitsBetween_MoreThanOneHundredCommits_ShouldCapAtOneHundred()
+    {
+        _repository.CreateBranch("feature");
+        Checkout("feature");
+        for (var i = 0; i < 105; i++)
+            CommitFile("feature-log.txt", i.ToString(), $"feature {i}");
+        Checkout("main");
+
+        using var sut = OpenRepository();
+
+        var commits = sut.GetCommitsBetween("feature", "main");
+        commits.Should().HaveCount(100);
+        commits.Should().OnlyHaveUniqueItems();
+    }
+
+    [Theory]
+    [InlineData("migrations")]
+    [InlineData("MIGRATIONS")]
+    public void GetChangedFiles_PathFilter_ShouldMatchCaseInsensitively(string pathFilter)
+    {
+        CreateFeatureBranchWithChanges();
+
+        using var sut = OpenRepository();
+
+        sut.GetChangedFiles("feature", "main", pathFilter)
+            .Should().ContainSingle()
+            .Which.Should().Be("Migrations/20250101_AddUsers.cs");
+    }
+
+    [Fact]
+    public void GetChangedFiles_ModifiedAndAddedFiles_ShouldReportEachPathOnce()
+    {
+        CreateFeatureBranchWithChanges();
+
+        using var sut = OpenRepository();
+
+        var files = sut.GetChangedFiles("feature", "main");
+        files.Should().BeEquivalentTo(new[] { "README.md", "Migrations/20250101_AddUsers.cs", "docs/notes.md" });
+        files.Should().OnlyHaveUniqueItems();
+    }
+
+    [Fact]
+    public void GetFileContent_ExistingPathAtCommit_ShouldReturnUtf8TextOfThatCommit()
+    {
+        _repository.CreateBranch("feature");
+        Checkout("feature");
+        var first = CommitFile("notes.txt", "первая версия ✓", "first").Sha;
+        var second = CommitFile("notes.txt", "second version", "second").Sha;
+        Checkout("main");
+
+        using var sut = OpenRepository();
+
+        sut.GetFileContent(first, "notes.txt").Should().Be("первая версия ✓");
+        sut.GetFileContent(second, "notes.txt").Should().Be("second version");
+    }
+
+    [Fact]
+    public void GetFileContent_MissingPath_ShouldReturnNull()
+    {
+        var head = _repository.Head.Tip.Sha;
+
+        using var sut = OpenRepository();
+
+        sut.GetFileContent(head, "does-not-exist.txt").Should().BeNull();
+    }
+
+    [Fact]
+    public void IsClean_UntrackedFileWritten_ShouldFlipToFalse()
+    {
+        using var sut = OpenRepository();
+        sut.IsClean().Should().BeTrue();
+
+        File.WriteAllText(Path.Combine(_repositoryPath, "untracked.txt"), "scratch");
+
+        sut.IsClean().Should().BeFalse();
+    }
+
+    private GitRepository OpenRepository()
+    {
+        var sut = new GitRepository(_repositoryPath);
+        sut.Initialize().Should().BeTrue();
+        return sut;
+    }
+
+    private void Checkout(string branchName)
+    {
+        Commands.Checkout(_repository, _repository.Branches[branchName]);
+    }
+
+    private Commit CommitFile(string relativePath, string content, string message)
+    {
+        var fullPath = Path.Combine(_repositoryPath, relativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+        File.WriteAllText(fullPath, content);
+        Commands.Stage(_repository, relativePath);
+        return _repository.Commit(message, Author, Author);
+    }
+
+    /// <summary>
+    /// Creates a "feature" branch that modifies README.md and adds a migration and a doc file, then returns to main.
+    /// </summary>
+    private void CreateFeatureBranchWithChanges()
+    {
+        _repository.CreateBranch("feature");
+        Checkout("feature");
+        CommitFile("README.md", "changed", "modify readme");
+        CommitFile("Migrations/20250101_AddUsers.cs", "class AddUsers {}", "add migration");
+        CommitFile("docs/notes.md", "notes", "add notes");
+        Checkout("main");
+    }
+
     public void Dispose()
     {
+        _repository.Dispose();
+
         if (!Directory.Exists(_repositoryPath))
             return;
 
