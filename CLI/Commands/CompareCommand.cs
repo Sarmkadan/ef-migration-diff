@@ -376,7 +376,7 @@ public class CompareCommand : ICommand
 
         var directory = migrationsPath.Replace('\\', '/').TrimEnd('/');
 
-        foreach (var path in gitRepo.ListFiles(branch.CommitHash, directory))
+        foreach (var path in gitRepo.ListFiles(branch.CommitHash, directory, recursive: true))
         {
             var fileName = Path.GetFileName(path);
             if (!fileName.EndsWith(MigrationFileExtension, StringComparison.OrdinalIgnoreCase) ||

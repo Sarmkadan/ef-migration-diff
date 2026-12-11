@@ -247,15 +247,21 @@ public class GitRepository : IDisposable
     }
 
     /// <summary>
-    /// Lists the file paths directly inside a directory of a commit's tree. Subdirectories are not descended into.
+    /// Lists the file paths inside a directory of a commit's tree. Subdirectories are descended into only when
+    /// <paramref name="recursive"/> is true.
     /// </summary>
     /// <param name="commitSha">The commit whose tree is read. Cannot be null or empty.</param>
     /// <param name="directoryPath">Repository-relative directory, using forward slashes. Cannot be null or empty.</param>
-    /// <returns>Repository-relative paths of the blobs in the directory. Empty if the commit or directory is absent.</returns>
+    /// <param name="recursive">
+    /// When true, blobs at every depth below the directory are returned; when false, only direct children are.
+    /// </param>
+    /// <returns>
+    /// Repository-relative paths of the blobs, using forward slashes. Empty if the commit or directory is absent.
+    /// </returns>
     /// <exception cref="ArgumentException">
     /// Thrown when <paramref name="commitSha"/> or <paramref name="directoryPath"/> is null or empty.
     /// </exception>
-    public List<string> ListFiles(string commitSha, string directoryPath)
+    public List<string> ListFiles(string commitSha, string directoryPath, bool recursive = false)
     {
         ArgumentException.ThrowIfNullOrEmpty(commitSha);
         ArgumentException.ThrowIfNullOrEmpty(directoryPath);
@@ -268,14 +274,30 @@ public class GitRepository : IDisposable
             if (commit?.Tree[directoryPath]?.Target is not Tree directory)
                 return [];
 
-            return directory
-                .Where(entry => entry.TargetType == TreeEntryTargetType.Blob)
-                .Select(entry => entry.Path)
-                .ToList();
+            var files = new List<string>();
+            CollectBlobPaths(directory, recursive, files);
+            return files;
         }
         catch (NotFoundException)
         {
             return [];
+        }
+    }
+
+    /// <summary>
+    /// Appends the paths of the blobs in a tree to <paramref name="files"/>, descending into subtrees when requested.
+    /// </summary>
+    /// <param name="tree">The tree whose entries are read. Cannot be null.</param>
+    /// <param name="recursive">Whether subtrees are descended into.</param>
+    /// <param name="files">The list that receives the blob paths. Cannot be null.</param>
+    private static void CollectBlobPaths(Tree tree, bool recursive, List<string> files)
+    {
+        foreach (var entry in tree)
+        {
+            if (entry.TargetType == TreeEntryTargetType.Blob)
+                files.Add(entry.Path);
+            else if (recursive && entry.Target is Tree subtree)
+                CollectBlobPaths(subtree, recursive, files);
         }
     }
 

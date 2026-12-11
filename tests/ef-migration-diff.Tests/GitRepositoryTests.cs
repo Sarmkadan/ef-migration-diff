@@ -169,6 +169,66 @@ public sealed class GitRepositoryTests : IDisposable
     }
 
     [Fact]
+    public void ListFiles_NonRecursive_ShouldReturnOnlyDirectChildBlobs()
+    {
+        var head = CommitNestedMigrations();
+
+        using var sut = OpenRepository();
+
+        sut.ListFiles(head, "Migrations").Should().BeEquivalentTo(new[]
+        {
+            "Migrations/20240101_Init.cs",
+            "Migrations/20240101_Init.Designer.cs",
+            "Migrations/AppDbModelSnapshot.cs"
+        });
+    }
+
+    [Fact]
+    public void ListFiles_Recursive_ShouldReturnBlobsAtEveryDepthWithForwardSlashes()
+    {
+        var head = CommitNestedMigrations();
+
+        using var sut = OpenRepository();
+
+        var files = sut.ListFiles(head, "Migrations", recursive: true);
+
+        files.Should().BeEquivalentTo(new[]
+        {
+            "Migrations/20240101_Init.cs",
+            "Migrations/20240101_Init.Designer.cs",
+            "Migrations/AppDbModelSnapshot.cs",
+            "Migrations/2024/20240601_AddUsers.cs",
+            "Migrations/Identity/20240701_AddRoles.cs",
+            "Migrations/Identity/IdentityModelSnapshot.cs"
+        });
+        files.Should().OnlyContain(path => !path.Contains('\\'));
+    }
+
+    [Fact]
+    public void ListFiles_RecursiveFromSubfolder_ShouldReturnOnlyPathsBelowThatFolder()
+    {
+        var head = CommitNestedMigrations();
+
+        using var sut = OpenRepository();
+
+        sut.ListFiles(head, "Migrations/Identity", recursive: true).Should().BeEquivalentTo(new[]
+        {
+            "Migrations/Identity/20240701_AddRoles.cs",
+            "Migrations/Identity/IdentityModelSnapshot.cs"
+        });
+    }
+
+    [Fact]
+    public void ListFiles_MissingDirectory_ShouldReturnEmptyWhenRecursive()
+    {
+        var head = CommitNestedMigrations();
+
+        using var sut = OpenRepository();
+
+        sut.ListFiles(head, "NoSuchFolder", recursive: true).Should().BeEmpty();
+    }
+
+    [Fact]
     public void IsClean_UntrackedFileWritten_ShouldFlipToFalse()
     {
         using var sut = OpenRepository();
@@ -211,6 +271,20 @@ public sealed class GitRepositoryTests : IDisposable
         CommitFile("Migrations/20250101_AddUsers.cs", "class AddUsers {}", "add migration");
         CommitFile("docs/notes.md", "notes", "add notes");
         Checkout("main");
+    }
+
+    /// <summary>
+    /// Commits a flat migrations folder plus per-DbContext and per-year subfolders on main, and returns the new tip sha.
+    /// </summary>
+    private string CommitNestedMigrations()
+    {
+        CommitFile("Migrations/20240101_Init.cs", "class Init {}", "add init migration");
+        CommitFile("Migrations/20240101_Init.Designer.cs", "class InitDesigner {}", "add init designer");
+        CommitFile("Migrations/AppDbModelSnapshot.cs", "class AppDbSnapshot {}", "add app snapshot");
+        CommitFile("Migrations/2024/20240601_AddUsers.cs", "class AddUsers {}", "add users migration");
+        CommitFile("Migrations/Identity/20240701_AddRoles.cs", "class AddRoles {}", "add roles migration");
+        CommitFile("Migrations/Identity/IdentityModelSnapshot.cs", "class IdentitySnapshot {}", "add identity snapshot");
+        return _repository.Head.Tip.Sha;
     }
 
     public void Dispose()
